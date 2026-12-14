@@ -1,0 +1,59 @@
+--- a/modules/gui/qt/meson.build
++++ b/modules/gui/qt/meson.build
+@@ -20,6 +20,8 @@
+     private_headers: true,
+     required: get_option('qt'))
+ 
++curl_dep = dependency('libcurl', required: get_option('qt'))
++
+ # Qt module doesn't provide the framework path to moc executable, so we
+ # need to help moc find them. It's needed for QtQml/ module registration.
+ if host_machine.system() == 'darwin' and qt6_dep.found()
+@@ -120,6 +122,7 @@
+     'player/input_models.hpp',
+     'player/delay_estimator.hpp',
+     'player/player_controller.hpp',
++    'player/jumpskipmodel.hpp',
+     'player/player_controlbar_model.hpp',
+     'player/control_list_model.hpp',
+     'player/control_list_filter.hpp',
+@@ -418,6 +421,7 @@
+     'player/input_models.hpp',
+     'player/player_controller.cpp',
+     'player/player_controller.hpp',
++    'player/jumpskipmodel.hpp',
+     'player/player_controller_p.hpp',
+     'player/player_controlbar_model.cpp',
+     'player/player_controlbar_model.hpp',
+@@ -425,6 +429,16 @@
+     'player/control_list_model.hpp',
+     'player/control_list_filter.cpp',
+     'player/control_list_filter.hpp',
++    'player/jumpskipmodel.cpp',
++    'player/jumpskipmodel.hpp',
++    'player/jumpskip/src/util.c',
++    'player/jumpskip/src/http.c',
++    'player/jumpskip/src/config.c',
++    'player/jumpskip/src/media.c',
++    'player/jumpskip/src/segment.c',
++    'player/jumpskip/src/cache.c',
++    'player/jumpskip/src/providers.c',
++    'player/jumpskip/src/resolve.c',
+     'playlist/media.hpp',
+     'playlist/playlist_common.hpp',
+     'playlist/playlist_controller.cpp',
+@@ -1294,9 +1308,11 @@
+         'name' : 'qt',
+         'sources' : [qt6pre_files, qt6pre_qrc, shader_targets, shaders_processed, qt_sources, qt_plugin_sources],
+         'extra_files' : [shader_files],
+-        'dependencies' : [qt_extra_deps, qt6_dep, corefoundation_dep],
+-        'include_directories' : qt_include_dir,
+-        'c_args' : qt_extra_flags,
++        'dependencies' : [qt_extra_deps, qt6_dep, corefoundation_dep, curl_dep],
++        'include_directories' : [qt_include_dir,
++                                 include_directories('player/jumpskip/include'),
++                                 include_directories('player/jumpskip/third_party')],
++        'c_args' : [qt_extra_flags, '-DJSMN_STATIC'],
+         'cpp_args' : [qt_extra_flags, qt_cppargs],
+         'link_args' : qt_link_args,
+         'link_with' : qmllibs,

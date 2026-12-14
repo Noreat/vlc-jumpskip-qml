@@ -21,27 +21,46 @@ so that it stays **inert** while that singleton does not exist.
 
 ## Current state
 
-- `patches/0001-slider-segments-overlay.patch` adds the colored overlay to
-  `SliderBar.qml`.
-- `qml/JumpskipSegments.qml` is the standalone prototype of the same overlay.
-- `docs/DESIGN.md` describes the C++ singleton, its registration, the settings
-  and the auto-skip loop.
+- `patches/0001-slider-segments-overlay.patch`: colored overlay, loading on
+  input changes, automatic skipping, seek bar context menu and a settings
+  dialog (API keys, auto-skip, types) in `SliderBar.qml`.
+- `patches/0002-meson-jumpskip.patch`: builds the model and the vendored
+  library, adds libcurl and the include paths.
+- `src/jumpskipmodel.{hpp,cpp}`: `JumpskipModel` QML singleton. Loads the
+  cache, resolves titles and queries providers in a worker thread; exposes
+  normalized segments, `autoSkip` and `skipTypes`; reads/writes the shared
+  `~/.config/vlc-jumpskip/config.ini`.
+- `vendor/`: the libjumpskip sources.
+- `qml/JumpskipSegments.qml`: standalone prototype of the overlay.
 
-The patch applies to current `master` but shows nothing yet: `Jumpskip` is not
-registered. That is the next step.
+The model was compiled and tested standalone against Qt 6: it loads a cached
+entry, normalizes the positions and emits `segmentsChanged`. A full VLC 4
+build is what `scripts/build.sh` automates (see below).
 
-## Apply
+## Build
+
+VLC 4 needs **Qt >= 6.8** and **Meson >= 1.10**. The script installs the
+packages when needed and, if the host is too old, builds inside a
+`debian:trixie` container:
 
 ```sh
-git clone --depth 1 https://github.com/videolan/vlc.git vlc4
-cd vlc4
-/path/to/vlc-jumpskip-qml/scripts/apply.sh .
-meson setup build     # VLC 4 uses Meson
-ninja -C build
+./scripts/build.sh              # auto: host if Qt/meson are new enough
+MODE=docker ./scripts/build.sh  # always in Docker
+MODE=host ./scripts/build.sh    # install packages on the host
+VLC_DIR=/path/to/vlc ./scripts/build.sh   # use an existing tree
 ```
 
-`scripts/check.sh` downloads the current `SliderBar.qml` from `master` and
-verifies that the patch still applies.
+It downloads VLC `master`, copies `vendor/`, applies the patches and runs
+`meson setup build -Dqt=enabled` plus `ninja`.
+
+For a source tree only:
+
+```sh
+./scripts/apply.sh /path/to/vlc4
+```
+
+`scripts/check.sh` downloads the current `SliderBar.qml` and verifies that the
+QML patch still applies.
 
 ## Data contract
 

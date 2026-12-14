@@ -1,5 +1,5 @@
 #!/bin/sh
-# Applies the JumpSkip QML overlay to a VLC 4 source tree.
+# Applies the JumpSkip QML integration to a VLC 4 source tree.
 set -eu
 
 VLC_DIR=${1:-}
@@ -9,6 +9,10 @@ if [ -z "$VLC_DIR" ] || [ ! -d "$VLC_DIR" ]; then
 fi
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+
+mkdir -p "$VLC_DIR/modules/gui/qt/player/jumpskip"
+cp -R "$ROOT/vendor/include" "$ROOT/vendor/src" "$ROOT/vendor/third_party" \
+    "$VLC_DIR/modules/gui/qt/player/jumpskip/"
 
 for patch in "$ROOT"/patches/*.patch; do
     [ -e "$patch" ] || continue
@@ -20,4 +24,4 @@ for patch in "$ROOT"/patches/*.patch; do
     echo "applied $(basename "$patch")"
 done
 
-echo "JumpSkip QML overlay applied to $VLC_DIR"
+echo "JumpSkip QML integration applied to $VLC_DIR"

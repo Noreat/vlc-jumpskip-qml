@@ -1,12 +1,161 @@
 --- a/modules/gui/qt/player/qml/SliderBar.qml
 +++ b/modules/gui/qt/player/qml/SliderBar.qml
-@@ -558,6 +558,43 @@
+@@ -18,6 +18,7 @@
+ import QtQuick
+ import QtQuick.Templates as T
+ import QtQuick.Layouts
++import QtQuick.Controls
+ 
+ import VLC.Player
+ import VLC.Widgets as Widgets
+@@ -39,6 +40,7 @@
+     readonly property real _scaledSeekPointsRadius: _seekPointsRadius * _hoveredScalingFactor
+ 
+     property bool _currentChapterHovered: false
++    property int _jumpskipLastSkipped: -1
+     property real _tooltipPosition: (Widgets.PointingToolTipAttached.instance?.pos.x ?? 0.0) / width
+ 
+     property color backgroundColor: theme.bg.primary
+@@ -218,10 +220,134 @@
+         }
+     }
+ 
++
++    function _jumpskipList() {
++        return (typeof Jumpskip !== "undefined") ? Jumpskip.segments : []
++    }
++
++    function _jumpskipIndexAt(position) {
++        if (typeof Jumpskip === "undefined")
++            return -1
++        const list = Jumpskip.segments
++        for (let i = 0; i < list.length; ++i) {
++            if (position >= list[i].startPosition && position < list[i].endPosition
++                    && Jumpskip.skipTypes.indexOf(list[i].kind) >= 0)
++                return i
++        }
++        return -1
++    }
++
++    function _jumpskipSkipCurrent() {
++        const index = _jumpskipIndexAt(Player.position)
++        if (index >= 0)
++            Player.position = Jumpskip.segments[index].endPosition
++    }
++
++    Connections {
++        target: Player
++        function onInputChanged() {
++            if (typeof Jumpskip === "undefined")
++                return
++            control._jumpskipLastSkipped = -1
++            if (Player.url.toString() !== "")
++                Jumpskip.load(Player.url, Player.length.toSeconds())
++        }
++    }
++
++    Timer {
++        interval: 400
++        repeat: true
++        running: (typeof Jumpskip !== "undefined") && Jumpskip.autoSkip
++                 && Player.playingState === Player.PLAYING_STATE_PLAYING
++        onTriggered: {
++            const index = control._jumpskipIndexAt(Player.position)
++            if (index < 0) {
++                control._jumpskipLastSkipped = -1
++                return
++            }
++            if (index !== control._jumpskipLastSkipped) {
++                control._jumpskipLastSkipped = index
++                Player.position = Jumpskip.segments[index].endPosition
++            }
++        }
++    }
++
++    Menu {
++        id: jumpskipMenu
++
++        MenuItem {
++            text: "Aktuelles Segment überspringen"
++            enabled: control._jumpskipIndexAt(Player.position) >= 0
++            onTriggered: control._jumpskipSkipCurrent()
++        }
++        MenuItem {
++            text: "Automatisch überspringen"
++            checkable: true
++            checked: (typeof Jumpskip !== "undefined") && Jumpskip.autoSkip
++            onTriggered: if (typeof Jumpskip !== "undefined") Jumpskip.autoSkip = checked
++        }
++        MenuSeparator {}
++        MenuItem {
++            text: "JumpSkip-Einstellungen…"
++            onTriggered: jumpskipSettings.open()
++        }
++    }
++
++    Dialog {
++        id: jumpskipSettings
++
++        title: "JumpSkip-Einstellungen"
++        modal: true
++        standardButtons: Dialog.Save | Dialog.Cancel
++        property var values: ({})
++        onOpened: values = Jumpskip.settings()
++        onAccepted: {
++            Jumpskip.saveSettings({
++                introdb_key: introdbKey.text,
++                theintrodb_key: theintrodbKey.text,
++                skipdb_key: skipdbKey.text,
++                tmdb_key: tmdbKey.text,
++                auto_skip: skipAuto.checked,
++                types: [skipIntro, skipRecap, skipOutro, skipPreview, skipPostCredits]
++                       .filter(box => box.checked)
++                       .map(box => box.text.toLowerCase())
++                       .join(",")
++            })
++        }
++
++        ColumnLayout {
++            Label { text: "API-Keys werden nur zum Melden benötigt." }
++            TextField { id: introdbKey; placeholderText: "IntroDB API-Key"
++                        text: jumpskipSettings.values.introdb_key ?? ""; echoMode: TextInput.Password }
++            TextField { id: theintrodbKey; placeholderText: "TheIntroDB API-Key"
++                        text: jumpskipSettings.values.theintrodb_key ?? ""; echoMode: TextInput.Password }
++            TextField { id: skipdbKey; placeholderText: "SkipDB API-Key"
++                        text: jumpskipSettings.values.skipdb_key ?? ""; echoMode: TextInput.Password }
++            TextField { id: tmdbKey; placeholderText: "TMDb API-Key"
++                        text: jumpskipSettings.values.tmdb_key ?? ""; echoMode: TextInput.Password }
++            CheckBox { id: skipAuto; text: "Automatisch überspringen"
++                       checked: jumpskipSettings.values.auto_skip ?? false }
++            RowLayout {
++                CheckBox { id: skipIntro; text: "Intro"; checked: true }
++                CheckBox { id: skipRecap; text: "Recap"; checked: true }
++                CheckBox { id: skipOutro; text: "Outro"; checked: true }
++            }
++            RowLayout {
++                CheckBox { id: skipPreview; text: "Preview" }
++                CheckBox { id: skipPostCredits; text: "Post-Credits" }
++            }
++        }
++    }
++
+     contentItem: Item {
+         implicitHeight: control.implicitHeight
+         implicitWidth: control.implicitWidth
+ 
++        TapHandler {
++            acceptedButtons: Qt.RightButton
++            onPressedChanged: if (pressed) jumpskipMenu.popup()
++        }
++
+         //placing the TapHandler directly in the Control doesn't work with 6.2
+         TapHandler {
+             acceptedButtons: Qt.LeftButton
+@@ -558,6 +684,41 @@
                  }
              }
          }
-+        // JumpSkip segment overlay. The data comes from the C++ singleton
-+        // "Jumpskip" (not part of this patch yet); the block stays inert when
-+        // the singleton is absent.
++        // JumpSkip segment overlay from the Jumpskip singleton.
 +        Repeater {
 +            id: jumpskipRptr
 +
