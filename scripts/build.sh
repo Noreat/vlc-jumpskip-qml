@@ -94,7 +94,7 @@ build_docker() {
                 libegl-dev libgles-dev libgl-dev libva-dev libplacebo-dev \
                 libmtp-dev librist-dev
             python3 -m venv /opt/meson
-            /opt/meson/bin/pip install -q "meson>=1.10"
+            /opt/meson/bin/pip install -q "meson==1.10.0"
             export PATH=/opt/meson/bin:$PATH
             git clone --depth 1 https://github.com/videolan/vlc.git /build/vlc
             /mnt/jumpskip/scripts/apply.sh /build/vlc
