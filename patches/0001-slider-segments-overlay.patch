@@ -8,85 +8,270 @@
  
  import VLC.Player
  import VLC.Widgets as Widgets
-@@ -39,6 +40,7 @@
+@@ -39,6 +40,11 @@
      readonly property real _scaledSeekPointsRadius: _seekPointsRadius * _hoveredScalingFactor
  
      property bool _currentChapterHovered: false
-+    property int _jumpskipLastSkipped: -1
++    property var jumpskipDrafts: []
++    property int jumpskipActive: -1
++    property int jumpskipMenuDraft: -1
++    readonly property bool _jumpskipReady: typeof Jumpskip !== "undefined"
++    readonly property real _jumpskipLength: Player.length.toSeconds()
      property real _tooltipPosition: (Widgets.PointingToolTipAttached.instance?.pos.x ?? 0.0) / width
  
      property color backgroundColor: theme.bg.primary
-@@ -218,10 +220,134 @@
+@@ -218,10 +224,401 @@
          }
      }
  
 +
-+    function _jumpskipList() {
-+        return (typeof Jumpskip !== "undefined") ? Jumpskip.segments : []
++    function _jumpskipColor(kind, alpha) {
++        let r = 128, g = 80, b = 176
++        if (kind === "intro") { r = 224; g = 160; b = 48 }
++        else if (kind === "recap") { r = 74; g = 128; b = 208 }
++        else if (kind === "outro") { r = 208; g = 80; b = 80 }
++        else if (kind === "preview") { r = 80; g = 160; b = 80 }
++        return Qt.rgba(r / 255, g / 255, b / 255, alpha === undefined ? 1 : alpha)
 +    }
-+
-+    function _jumpskipIndexAt(position) {
-+        if (typeof Jumpskip === "undefined")
-+            return -1
-+        const list = Jumpskip.segments
-+        for (let i = 0; i < list.length; ++i) {
-+            if (position >= list[i].startPosition && position < list[i].endPosition
-+                    && Jumpskip.skipTypes.indexOf(list[i].kind) >= 0)
-+                return i
++    function _kindName(kind) {
++        return ["intro", "recap", "outro", "preview", "post_credits"][kind] || "intro"
++    }
++    function _kindLabel(kind) {
++        return ["Intro", "Recap", "Outro", "Preview", "Post-Credits"][kind] || "Intro"
++    }
++    function _draftActive() {
++        return (jumpskipActive >= 0 && jumpskipActive < jumpskipDrafts.length)
++            ? jumpskipDrafts[jumpskipActive] : null
++    }
++    function _ensureDraft() {
++        let a = _draftActive()
++        if (!a || (a.hasStart && a.hasEnd)) {
++            let list = jumpskipDrafts.slice()
++            list.push({kind: a ? a.kind : 0, hasStart: false, hasEnd: false,
++                       start: 0, end: 0, pending: false})
++            jumpskipDrafts = list
++            jumpskipActive = list.length - 1
++        }
++        return jumpskipActive
++    }
++    function _updateDraft(index, values) {
++        if (index < 0 || index >= jumpskipDrafts.length) return
++        let list = jumpskipDrafts.slice()
++        let d = Object.assign({}, list[index])
++        for (let k in values) d[k] = values[k]
++        list[index] = d
++        jumpskipDrafts = list
++    }
++    function _draftSetStart() {
++        let len = _jumpskipLength
++        if (len <= 0) return
++        let idx = _ensureDraft()
++        let d = jumpskipDrafts[idx]
++        let start = Math.max(0, Math.min(Player.position * len, len - 0.5))
++        let end = 0, hasEnd = false
++        if (d.kind === 2) {
++            end = (len - start <= 100) ? len : Math.min(len, start + 90)
++            hasEnd = true
++        } else if (d.kind === 0) {
++            end = Math.min(len, start + 90)
++            hasEnd = true
++        }
++        _updateDraft(idx, {hasStart: true, start: start, end: end, hasEnd: hasEnd, pending: false})
++    }
++    function _draftSetEnd() {
++        let a = _draftActive()
++        let len = _jumpskipLength
++        if (!a || !a.hasStart || len <= 0) return
++        let end = Math.max(a.start + 0.5, Math.min(Player.position * len, len))
++        _updateDraft(jumpskipActive, {end: end, hasEnd: true, pending: false})
++    }
++    function _draftMove(idx, isStart, seconds) {
++        let d = jumpskipDrafts[idx]
++        if (!d) return
++        let len = _jumpskipLength
++        if (isStart) {
++            let limit = d.hasEnd ? d.end - 0.5 : len - 0.5
++            _updateDraft(idx, {start: Math.max(0, Math.min(seconds, limit)), pending: false})
++        } else if (d.hasEnd) {
++            _updateDraft(idx, {end: Math.max(d.start + 0.5, Math.min(seconds, len)), pending: false})
++        }
++    }
++    function _draftNudge(idx, isStart, delta) {
++        let d = jumpskipDrafts[idx]
++        if (!d) return
++        _draftMove(idx, isStart, (isStart ? d.start : d.end) + delta)
++    }
++    function _draftRemove(idx) {
++        let list = jumpskipDrafts.slice()
++        list.splice(idx, 1)
++        jumpskipDrafts = list
++        if (jumpskipActive >= list.length) jumpskipActive = list.length - 1
++    }
++    function _draftClearAll() {
++        jumpskipDrafts = []
++        jumpskipActive = -1
++    }
++    function _draftAt(x) {
++        let len = _jumpskipLength
++        if (!(len > 0) || !(control.width > 0)) return -1
++        let sec = x / control.width * len
++        for (let i = jumpskipDrafts.length - 1; i >= 0; --i) {
++            let d = jumpskipDrafts[i]
++            if (d.hasStart && d.hasEnd && sec >= d.start && sec <= d.end) return i
 +        }
 +        return -1
 +    }
-+
-+    function _jumpskipSkipCurrent() {
-+        const index = _jumpskipIndexAt(Player.position)
-+        if (index >= 0)
-+            Player.position = Jumpskip.segments[index].endPosition
++    function _draftSubmitAll(idx) {
++        if (!_jumpskipReady) return
++        let len = Math.round(_jumpskipLength)
++        let remaining = []
++        for (let i = 0; i < jumpskipDrafts.length; ++i) {
++            let d = jumpskipDrafts[i]
++            if (d.pending) { remaining.push(d); continue }
++            if (idx !== -1 && idx !== undefined && i !== idx) { remaining.push(d); continue }
++            if (!d.hasStart || !d.hasEnd) { remaining.push(d); continue }
++            Jumpskip.submit(Player.url, d.kind, d.start, d.end, len)
++        }
++        jumpskipDrafts = remaining
++        jumpskipActive = remaining.length - 1
 +    }
++    function _adoptSuggestion(item) {
++        let list = jumpskipDrafts.slice()
++        let start = item.startPosition * _jumpskipLength
++        let end = item.endPosition * _jumpskipLength
++        let kind = ["intro", "recap", "outro", "preview", "post_credits"].indexOf(item.kind)
++        if (kind < 0) kind = 0
++        list.push({kind: kind, hasStart: true, hasEnd: true, start: start, end: end, pending: false})
++        jumpskipDrafts = list
++        jumpskipActive = list.length - 1
++    }
++    function _endAllDrafts() { _draftClearAll() }
 +
 +    Connections {
 +        target: Player
 +        function onInputChanged() {
-+            if (typeof Jumpskip === "undefined")
-+                return
-+            control._jumpskipLastSkipped = -1
-+            if (Player.url.toString() !== "")
++            control._draftClearAll()
++            if (control._jumpskipReady && Player.url.toString() !== "")
 +                Jumpskip.load(Player.url, Player.length.toSeconds())
 +        }
 +    }
 +
++    Shortcut { sequence: "F7"; onActivated: control._draftSetStart() }
++    Shortcut { sequence: "F8"; onActivated: control._draftSetEnd() }
++    Shortcut { sequence: "F9"; onActivated: { jumpskipTimesDialog.openFor(control.jumpskipActive) } }
++    Shortcut { sequence: "Ctrl+Shift+Left"; onActivated: control._draftNudge(control.jumpskipActive, true, -1) }
++    Shortcut { sequence: "Ctrl+Shift+Right"; onActivated: control._draftNudge(control.jumpskipActive, true, 1) }
++    Shortcut { sequence: "Ctrl+Alt+Left"; onActivated: control._draftNudge(control.jumpskipActive, false, -1) }
++    Shortcut { sequence: "Ctrl+Alt+Right"; onActivated: control._draftNudge(control.jumpskipActive, false, 1) }
++
 +    Timer {
 +        interval: 400
 +        repeat: true
-+        running: (typeof Jumpskip !== "undefined") && Jumpskip.autoSkip
++        running: control._jumpskipReady && Jumpskip.autoSkip
 +                 && Player.playingState === Player.PLAYING_STATE_PLAYING
++        property int lastSkipped: -1
 +        onTriggered: {
-+            const index = control._jumpskipIndexAt(Player.position)
-+            if (index < 0) {
-+                control._jumpskipLastSkipped = -1
-+                return
++            let pos = Player.position
++            let list = Jumpskip.segments
++            for (let i = 0; i < list.length; ++i) {
++                let s = list[i]
++                if (pos >= s.startPosition && pos < s.endPosition
++                        && Jumpskip.skipTypes.indexOf(s.kind) >= 0) {
++                    if (lastSkipped !== i) {
++                        lastSkipped = i
++                        Player.position = s.endPosition
++                    }
++                    return
++                }
 +            }
-+            if (index !== control._jumpskipLastSkipped) {
-+                control._jumpskipLastSkipped = index
-+                Player.position = Jumpskip.segments[index].endPosition
-+            }
++            lastSkipped = -1
 +        }
 +    }
 +
 +    Menu {
 +        id: jumpskipMenu
++        property int hovered: control.jumpskipMenuDraft
 +
 +        MenuItem {
 +            text: "Aktuelles Segment überspringen"
-+            enabled: control._jumpskipIndexAt(Player.position) >= 0
-+            onTriggered: control._jumpskipSkipCurrent()
++            enabled: Player.position > 0 && control._jumpskipReady && Jumpskip.segments.length > 0
++            onTriggered: {
++                let pos = Player.position
++                let list = Jumpskip.segments
++                for (let i = 0; i < list.length; ++i)
++                    if (pos >= list[i].startPosition && pos < list[i].endPosition) {
++                        Player.position = list[i].endPosition
++                        break
++                    }
++            }
 +        }
 +        MenuItem {
 +            text: "Automatisch überspringen"
 +            checkable: true
-+            checked: (typeof Jumpskip !== "undefined") && Jumpskip.autoSkip
-+            onTriggered: if (typeof Jumpskip !== "undefined") Jumpskip.autoSkip = checked
++            checked: control._jumpskipReady && Jumpskip.autoSkip
++            onTriggered: if (control._jumpskipReady) Jumpskip.autoSkip = checked
 +        }
 +        MenuSeparator {}
++        MenuItem {
++            text: "Neuer Bereich: " + control._kindLabel(control._draftActive() ? control._draftActive().kind : 0) + "-Start setzen (F7)"
++            onTriggered: control._draftSetStart()
++        }
++        MenuItem {
++            text: (control._draftActive() ? control._kindLabel(control._draftActive().kind) : "Intro") + "-Ende setzen (F8)"
++            enabled: control._draftActive() !== null && control._draftActive().hasStart
++            onTriggered: control._draftSetEnd()
++        }
++        MenuItem {
++            text: "Zeitpunkte exakt eingeben… (F9)"
++            onTriggered: jumpskipTimesDialog.openFor(control.jumpskipActive)
++        }
++        MenuItem {
++            text: "Alle vollständigen Bereiche melden"
++            enabled: control._jumpskipReady && control.jumpskipDrafts.length > 0
++            onTriggered: control._draftSubmitAll(-1)
++        }
++        Menu {
++            title: "Typ des aktiven Bereichs"
++            MenuItem { text: "Intro"; onTriggered: { control._ensureDraft(); control._updateDraft(control.jumpskipActive, {kind: 0}) } }
++            MenuItem { text: "Recap"; onTriggered: { control._ensureDraft(); control._updateDraft(control.jumpskipActive, {kind: 1}) } }
++            MenuItem { text: "Outro"; onTriggered: { control._ensureDraft(); control._updateDraft(control.jumpskipActive, {kind: 2}) } }
++            MenuItem { text: "Preview"; onTriggered: { control._ensureDraft(); control._updateDraft(control.jumpskipActive, {kind: 3}) } }
++            MenuItem { text: "Post-Credits"; onTriggered: { control._ensureDraft(); control._updateDraft(control.jumpskipActive, {kind: 4}) } }
++        }
++        MenuSeparator {}
++        MenuItem {
++            text: "Bereich entfernen"
++            enabled: jumpskipMenu.hovered >= 0
++            onTriggered: control._draftRemove(jumpskipMenu.hovered)
++        }
++        MenuItem {
++            text: "Alle Bereiche entfernen"
++            enabled: control.jumpskipDrafts.length > 0
++            onTriggered: control._draftClearAll()
++        }
++        MenuSeparator {}
++        Menu {
++            title: "Vorschlag übernehmen"
++            enabled: control._jumpskipReady && Jumpskip.suggestions.length > 0
++            Repeater {
++                model: control._jumpskipReady ? Jumpskip.suggestions : []
++                MenuItem {
++                    required property var modelData
++                    text: modelData.kind + ": " + Math.round(modelData.startPosition * control._jumpskipLength)
++                          + "–" + Math.round(modelData.endPosition * control._jumpskipLength) + " s"
++                    onTriggered: control._adoptSuggestion(modelData)
++                }
++            }
++        }
++        MenuItem {
++            text: "Ausstehende Meldungen senden (" + (control._jumpskipReady ? Jumpskip.pendingCount : 0) + ")"
++            enabled: control._jumpskipReady && Jumpskip.pendingCount > 0
++            onTriggered: Jumpskip.sendPending()
++        }
++        MenuItem {
++            text: "Medien-Daten bearbeiten…"
++            onTriggered: jumpskipMediaDialog.openFor(Player.url)
++        }
 +        MenuItem {
 +            text: "JumpSkip-Einstellungen…"
 +            onTriggered: jumpskipSettings.open()
@@ -94,8 +279,92 @@
 +    }
 +
 +    Dialog {
-+        id: jumpskipSettings
++        id: jumpskipTimesDialog
++        title: "JumpSkip: Zeitpunkte"
++        modal: true
++        standardButtons: Dialog.Save | Dialog.Cancel
++        property int draftIndex: -1
++        function openFor(idx) {
++            draftIndex = idx
++            let d = (idx >= 0 && idx < control.jumpskipDrafts.length) ? control.jumpskipDrafts[idx] : null
++            kindCombo.currentIndex = d ? d.kind : 0
++            startSpin.value = d && d.hasStart ? d.start : Player.position * control._jumpskipLength
++            endSpin.value = d && d.hasEnd ? d.end : Math.min(control._jumpskipLength, startSpin.value + 90)
++            open()
++        }
++        onAccepted: {
++            let list = control.jumpskipDrafts.slice()
++            let idx = draftIndex
++            if (idx < 0 || idx >= list.length) {
++                list.push({kind: kindCombo.currentIndex, hasStart: true, hasEnd: true,
++                           start: startSpin.value, end: endSpin.value, pending: false})
++                idx = list.length - 1
++            } else {
++                let d = Object.assign({}, list[idx])
++                d.kind = kindCombo.currentIndex
++                d.start = startSpin.value
++                d.end = Math.max(startSpin.value + 0.5, endSpin.value)
++                d.hasStart = true
++                d.hasEnd = true
++                d.pending = false
++                list[idx] = d
++            }
++            control.jumpskipDrafts = list
++            control.jumpskipActive = idx
++        }
++        ColumnLayout {
++            ComboBox {
++                id: kindCombo
++                model: ["Intro", "Recap", "Outro", "Preview", "Post-Credits"]
++            }
++            DoubleSpinBox { id: startSpin; from: 0; to: Math.max(1, control._jumpskipLength); decimals: 3; suffix: " s" }
++            DoubleSpinBox { id: endSpin; from: 0; to: Math.max(1, control._jumpskipLength); decimals: 3; suffix: " s" }
++        }
++    }
 +
++    Dialog {
++        id: jumpskipMediaDialog
++        title: "JumpSkip: Medien-Daten"
++        modal: true
++        standardButtons: Dialog.Save | Dialog.Cancel
++        property url mediaUrl
++        function openFor(url) {
++            mediaUrl = url
++            let info = Jumpskip.mediaInfo(url)
++            titleField.text = info.title || ""
++            imdbField.text = info.imdb || ""
++            yearSpin.value = info.year || 0
++            seasonSpin.value = info.season || 0
++            episodeSpin.value = info.episode || 0
++            statusLabel.text = ""
++            open()
++        }
++        onAccepted: Jumpskip.saveMediaOverride(mediaUrl, titleField.text, imdbField.text,
++                                               yearSpin.value, seasonSpin.value, episodeSpin.value)
++        ColumnLayout {
++            TextField { id: titleField; placeholderText: "Titel" }
++            TextField { id: imdbField; placeholderText: "IMDb-ID (tt…)" }
++            SpinBox { id: yearSpin; from: 0; to: 2100; editable: true }
++            SpinBox { id: seasonSpin; from: 0; to: 200; editable: true }
++            SpinBox { id: episodeSpin; from: 0; to: 5000; editable: true }
++            Button {
++                text: "Automatisch ergänzen"
++                onClicked: {
++                    let info = Jumpskip.autoCompleteMedia(jumpskipMediaDialog.mediaUrl)
++                    titleField.text = info.title || titleField.text
++                    imdbField.text = info.imdb || imdbField.text
++                    if (info.year > 0) yearSpin.value = info.year
++                    if (info.season > 0) seasonSpin.value = info.season
++                    if (info.episode > 0) episodeSpin.value = info.episode
++                    statusLabel.text = info.message || ""
++                }
++            }
++            Label { id: statusLabel }
++        }
++    }
++
++    Dialog {
++        id: jumpskipSettings
 +        title: "JumpSkip-Einstellungen"
 +        modal: true
 +        standardButtons: Dialog.Save | Dialog.Cancel
@@ -114,7 +383,6 @@
 +                       .join(",")
 +            })
 +        }
-+
 +        ColumnLayout {
 +            Label { text: "API-Keys werden nur zum Melden benötigt." }
 +            TextField { id: introdbKey; placeholderText: "IntroDB API-Key"
@@ -145,48 +413,130 @@
  
 +        TapHandler {
 +            acceptedButtons: Qt.RightButton
-+            onPressedChanged: if (pressed) jumpskipMenu.popup()
++            onPressedChanged: if (pressed) {
++                control.jumpskipMenuDraft = control._draftAt(point.position.x)
++                jumpskipMenu.popup()
++            }
 +        }
 +
          //placing the TapHandler directly in the Control doesn't work with 6.2
          TapHandler {
              acceptedButtons: Qt.LeftButton
-@@ -558,6 +684,41 @@
+@@ -558,6 +955,120 @@
                  }
              }
          }
-+        // JumpSkip segment overlay from the Jumpskip singleton.
 +        Repeater {
-+            id: jumpskipRptr
-+
-+            readonly property bool _available: typeof Jumpskip !== "undefined"
-+
-+            visible: _available && Jumpskip.segments.length > 0
-+            model: _available ? Jumpskip.segments : []
-+
++            model: control._jumpskipReady ? Jumpskip.suggestions : []
 +            delegate: Rectangle {
 +                required property var modelData
-+
-+                readonly property real _start: Math.max(0.0, Math.min(1.0, modelData.startPosition))
-+                readonly property real _end: Math.max(_start, Math.min(1.0, modelData.endPosition))
-+
-+                function _segmentColor(kind) {
-+                    switch (kind) {
-+                    case "intro":   return "#E0A030"
-+                    case "recap":   return "#4A80D0"
-+                    case "outro":   return "#D05050"
-+                    case "preview": return "#50A050"
-+                    default:        return "#8050B0"
++                readonly property real _s: Math.max(0, Math.min(1, modelData.startPosition))
++                readonly property real _e: Math.max(_s, Math.min(1, modelData.endPosition))
++                x: _s * parent.width
++                width: Math.max(2, (_e - _s) * parent.width)
++                height: control.barHeight
++                color: control._jumpskipColor(modelData.kind, 0.18)
++                Canvas {
++                    anchors.fill: parent
++                    onPaint: {
++                        var ctx = getContext("2d")
++                        ctx.clearRect(0, 0, width, height)
++                        ctx.strokeStyle = String(control._jumpskipColor(modelData.kind, 0.85))
++                        ctx.lineWidth = 1
++                        ctx.setLineDash([4, 3])
++                        ctx.strokeRect(0.5, 0.5, width - 1, height - 1)
++                    }
++                    Connections { target: parent; function onWidthChanged() { parent.requestPaint() } }
++                }
++            }
++        }
++        Repeater {
++            model: control._jumpskipReady ? Jumpskip.pending : []
++            delegate: Rectangle {
++                required property var modelData
++                readonly property real _s: Math.max(0, Math.min(1, modelData.startPosition))
++                readonly property real _e: Math.max(_s, Math.min(1, modelData.endPosition))
++                x: _s * parent.width
++                width: Math.max(2, (_e - _s) * parent.width)
++                height: control.barHeight
++                color: control._jumpskipColor(modelData.kind, 0.85)
++                Canvas {
++                    anchors.fill: parent
++                    onPaint: {
++                        var ctx = getContext("2d")
++                        ctx.clearRect(0, 0, width, height)
++                        ctx.strokeStyle = "white"
++                        ctx.lineWidth = 1.5
++                        ctx.setLineDash([5, 3])
++                        ctx.strokeRect(0.75, 0.75, width - 1.5, height - 1.5)
++                    }
++                    Connections { target: parent; function onWidthChanged() { parent.requestPaint() } }
++                }
++            }
++        }
++        Repeater {
++            model: control.jumpskipDrafts
++            delegate: Item {
++                id: draftItem
++                required property var modelData
++                required property int index
++                readonly property real _s: Math.max(0, Math.min(1, modelData.start / Math.max(1, control._jumpskipLength)))
++                readonly property real _e: Math.max(_s, Math.min(1, modelData.end / Math.max(1, control._jumpskipLength)))
++                x: _s * parent.width
++                width: (modelData.hasEnd ? Math.max(2, (_e - _s) * parent.width) : 0)
++                height: control.barHeight
++                Rectangle {
++                    anchors.fill: parent
++                    visible: modelData.pending && modelData.hasEnd
++                    color: control._jumpskipColor(control._kindName(modelData.kind), 0.85)
++                }
++                Canvas {
++                    anchors.fill: parent
++                    visible: modelData.hasEnd
++                    onPaint: {
++                        var ctx = getContext("2d")
++                        ctx.clearRect(0, 0, width, height)
++                        ctx.strokeStyle = modelData.pending ? "white"
++                            : String(control._jumpskipColor(control._kindName(modelData.kind), 0.9))
++                        ctx.lineWidth = modelData.pending ? 1.5 : 1
++                        ctx.setLineDash(modelData.pending ? [5, 3] : [4, 3])
++                        ctx.strokeRect(0.5, 0.5, width - 1, height - 1)
++                    }
++                    Connections { target: draftItem; function onWidthChanged() { draftItem.children[1].requestPaint() } }
++                }
++                Rectangle {
++                    visible: draftItem.index === control.jumpskipActive && modelData.hasStart && !modelData.pending
++                    x: -4; y: -2; width: 8; height: control.barHeight + 4
++                    radius: 2; color: "white"
++                    MouseArea {
++                        anchors.fill: parent
++                        cursorShape: Qt.SizeHorCursor
++                        onPositionChanged: if (pressed) {
++                            let sec = (mapToItem(draftItem.parent, mouse.x, 0).x) / draftItem.parent.width
++                                      * control._jumpskipLength
++                            control._draftMove(draftItem.index, true, sec)
++                        }
 +                    }
 +                }
-+
-+                x: _start * parent.width
-+                width: Math.max(2, (_end - _start) * parent.width)
-+                height: control.barHeight
-+                y: 0
-+                radius: control._seekPointsRadius
-+                color: _segmentColor(modelData.kind)
-+                opacity: 0.85
++                Rectangle {
++                    visible: draftItem.index === control.jumpskipActive && modelData.hasEnd && !modelData.pending
++                    x: draftItem.width - 4; y: -2; width: 8; height: control.barHeight + 4
++                    radius: 2; color: "white"
++                    MouseArea {
++                        anchors.fill: parent
++                        cursorShape: Qt.SizeHorCursor
++                        onPositionChanged: if (pressed) {
++                            let sec = (mapToItem(draftItem.parent, mouse.x, 0).x) / draftItem.parent.width
++                                      * control._jumpskipLength
++                            control._draftMove(draftItem.index, false, sec)
++                        }
++                    }
++                }
++                MouseArea {
++                    anchors.fill: parent
++                    acceptedButtons: Qt.LeftButton | Qt.RightButton
++                    onClicked: control.jumpskipActive = draftItem.index
++                }
 +            }
 +        }
 +

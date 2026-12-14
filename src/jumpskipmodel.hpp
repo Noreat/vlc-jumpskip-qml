@@ -33,6 +33,9 @@ class JumpskipModel : public QObject
     Q_PROPERTY(QVariantList segments READ segments NOTIFY segmentsChanged)
     Q_PROPERTY(bool autoSkip READ autoSkip WRITE setAutoSkip NOTIFY autoSkipChanged)
     Q_PROPERTY(QStringList skipTypes READ skipTypes WRITE setSkipTypes NOTIFY skipTypesChanged)
+    Q_PROPERTY(QVariantList suggestions READ suggestions NOTIFY suggestionsChanged)
+    Q_PROPERTY(QVariantList pending READ pending NOTIFY pendingChanged)
+    Q_PROPERTY(int pendingCount READ pendingCount NOTIFY pendingChanged)
 
 public:
     explicit JumpskipModel( QObject *parent = nullptr );
@@ -50,16 +53,33 @@ public:
     Q_INVOKABLE QVariantMap settings() const;
     Q_INVOKABLE bool saveSettings( const QVariantMap &values );
 
+    QVariantList suggestions() const { return m_suggestions; }
+    QVariantList pending() const { return m_pending; }
+    int pendingCount() const { return m_pending.size(); }
+
+    Q_INVOKABLE void submit( const QUrl &url, int kind, double start, double end,
+                             int lengthSeconds );
+    Q_INVOKABLE void sendPending();
+    Q_INVOKABLE QVariantMap mediaInfo( const QUrl &url ) const;
+    Q_INVOKABLE void saveMediaOverride( const QUrl &url, const QString &title,
+                                        const QString &imdb, int year,
+                                        int season, int episode );
+    Q_INVOKABLE QVariantMap autoCompleteMedia( const QUrl &url );
+
 signals:
     void segmentsChanged();
     void autoSkipChanged();
     void skipTypesChanged();
+    void suggestionsChanged();
+    void pendingChanged();
 
 private:
     void applySkipSettings( bool autoSkip, const QStringList &types );
     void persistSkip();
 
     QVariantList m_segments;
+    QVariantList m_suggestions;
+    QVariantList m_pending;
     bool         m_autoSkip;
     QStringList  m_skipTypes;
     QAtomicInt   m_generation;

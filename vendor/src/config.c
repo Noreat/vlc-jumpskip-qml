@@ -95,13 +95,13 @@ static int apply(js_config *config, const char *section, const char *key, const 
             config->max_age_days = parse_int(value, config->max_age_days);
         }
     } else if (strcmp(section, "providers") == 0) {
-        if (strcmp(key, "theintrodb_key") == 0) {
+        if (strcmp(key, "theintrodb_key") == 0 || strcmp(key, "theintrodb_api_key") == 0) {
             set_string(&config->providers.theintrodb_key, value);
-        } else if (strcmp(key, "introdb_key") == 0) {
+        } else if (strcmp(key, "introdb_key") == 0 || strcmp(key, "introdb_api_key") == 0) {
             set_string(&config->providers.introdb_key, value);
-        } else if (strcmp(key, "skipdb_key") == 0) {
+        } else if (strcmp(key, "skipdb_key") == 0 || strcmp(key, "skipdb_api_key") == 0) {
             set_string(&config->providers.skipdb_key, value);
-        } else if (strcmp(key, "tmdb_key") == 0) {
+        } else if (strcmp(key, "tmdb_key") == 0 || strcmp(key, "tmdb_api_key") == 0) {
             set_string(&config->providers.tmdb_key, value);
         } else if (strcmp(key, "priority_tv") == 0) {
             set_string(&config->providers.priority_tv, value);

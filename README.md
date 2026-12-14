@@ -21,15 +21,20 @@ so that it stays **inert** while that singleton does not exist.
 
 ## Current state
 
-- `patches/0001-slider-segments-overlay.patch`: colored overlay, loading on
-  input changes, automatic skipping, seek bar context menu and a settings
-  dialog (API keys, auto-skip, types) in `SliderBar.qml`.
+- `patches/0001-slider-segments-overlay.patch`: colored segment overlay,
+  colored dashed previous-episode suggestions, multiple editable markers
+  (F7 start, F8 end, F9 precise dialog, Ctrl+Shift/Alt+Left/Right nudge),
+  draggable handles, pending markers (solid bar + white dashed outline),
+  local submission queue, media-data dialog with automatic completion,
+  context menus, automatic skipping and the settings dialog.
 - `patches/0002-meson-jumpskip.patch`: builds the model and the vendored
   library, adds libcurl and the include paths.
 - `src/jumpskipmodel.{hpp,cpp}`: `JumpskipModel` QML singleton. Loads the
-  cache, resolves titles and queries providers in a worker thread; exposes
-  normalized segments, `autoSkip` and `skipTypes`; reads/writes the shared
-  `~/.config/vlc-jumpskip/config.ini`.
+  cache, resolves titles, queries providers and computes previous-episode
+  suggestions in a worker thread; exposes `segments`, `suggestions`,
+  `pending`/`pendingCount`, `autoSkip`, `skipTypes`; provides `submit()`,
+  `sendPending()`, media overrides with `autoCompleteMedia()`; reads/writes
+  `~/.config/vlc-jumpskip/config.ini` and the cache JSON files.
 - `vendor/`: the libjumpskip sources.
 - `qml/JumpskipSegments.qml`: standalone prototype of the overlay.
 

@@ -20,6 +20,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMutex>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QFile>
+#include <QFileInfo>
+#include <QDateTime>
 #include <QMutexLocker>
 #include <QTextStream>
 #include <QThread>
@@ -137,6 +143,155 @@ QStringList typeListFromString( const QString &value )
 }
 
 } /* namespace */
+
+
+static QString jsxCachePath( const char *name )
+{
+    char *dir = js_default_cache_dir();
+    QString path;
+    if ( dir != NULL ) {
+        path = QString::fromUtf8( dir ) + QLatin1Char( '/' ) + QLatin1String( name );
+        free( dir );
+    }
+    return path;
+}
+
+static QJsonArray jsxReadArray( const QString &path )
+{
+    QFile file( path );
+    if ( !file.open( QIODevice::ReadOnly ) )
+        return QJsonArray();
+    QJsonDocument doc = QJsonDocument::fromJson( file.readAll() );
+    return doc.isArray() ? doc.array() : QJsonArray();
+}
+
+static bool jsxWriteArray( const QString &path, const QJsonArray &array )
+{
+    if ( path.isEmpty() )
+        return false;
+    QDir().mkpath( QFileInfo( path ).absolutePath() );
+    QFile file( path );
+    if ( !file.open( QIODevice::WriteOnly | QIODevice::Truncate ) )
+        return false;
+    return file.write( QJsonDocument( array ).toJson( QJsonDocument::Compact ) ) >= 0;
+}
+
+static QJsonObject jsxReadOverrides()
+{
+    QFile file( jsxCachePath( "media-overrides.json" ) );
+    if ( !file.open( QIODevice::ReadOnly ) )
+        return QJsonObject();
+    QJsonDocument doc = QJsonDocument::fromJson( file.readAll() );
+    return doc.isObject() ? doc.object() : QJsonObject();
+}
+
+static void jsxApplyOverride( js_media &media, const QString &uri )
+{
+    QJsonObject entry = jsxReadOverrides().value( uri ).toObject();
+    if ( entry.isEmpty() )
+        return;
+    if ( entry.contains( QStringLiteral( "title" ) ) ) {
+        free( media.title );
+        media.title = js_strdup( entry.value( QStringLiteral( "title" ) ).toString().toUtf8().constData() );
+    }
+    if ( entry.contains( QStringLiteral( "imdb" ) ) ) {
+        free( media.imdb );
+        media.imdb = js_strdup( entry.value( QStringLiteral( "imdb" ) ).toString().toUtf8().constData() );
+    }
+    if ( entry.contains( QStringLiteral( "year" ) ) )
+        media.year = entry.value( QStringLiteral( "year" ) ).toInt();
+    if ( entry.contains( QStringLiteral( "season" ) ) ) {
+        media.season = entry.value( QStringLiteral( "season" ) ).toInt();
+        if ( media.season > 0 ) media.is_tv = true;
+    }
+    if ( entry.contains( QStringLiteral( "episode" ) ) ) {
+        media.episode = entry.value( QStringLiteral( "episode" ) ).toInt();
+        if ( media.episode > 0 ) media.is_tv = true;
+    }
+}
+
+static QVariantList jsxPendingForUri( const QString &uri, double length )
+{
+    QVariantList list;
+    QJsonArray array = jsxReadArray( jsxCachePath( "pending.json" ) );
+    for ( int i = 0; i < array.size(); ++i ) {
+        QJsonObject obj = array.at( i ).toObject();
+        if ( obj.value( QStringLiteral( "uri" ) ).toString() != uri )
+            continue;
+        double start = obj.value( QStringLiteral( "start" ) ).toDouble();
+        double end = obj.value( QStringLiteral( "end" ) ).toDouble();
+        if ( length > 0.0 ) {
+            if ( end > length ) end = length;
+            if ( start > length ) continue;
+        }
+        QVariantMap entry;
+        entry.insert( QStringLiteral( "kind" ),
+            QString::fromUtf8( js_segment_kind_name( (js_segment_kind)obj.value( QStringLiteral( "kind" ) ).toInt() ) ) );
+        double total = length > 0.0 ? length : ( end > 0.0 ? end : 1.0 );
+        entry.insert( QStringLiteral( "startPosition" ), qBound( 0.0, start / total, 1.0 ) );
+        entry.insert( QStringLiteral( "endPosition" ), qBound( 0.0, end / total, 1.0 ) );
+        list.append( entry );
+    }
+    return list;
+}
+
+static QVariantList jsxSuggestions( js_cache *cache, js_media &media,
+                                    const js_config &config, double length,
+                                    double duration )
+{
+    QVariantList list;
+    if ( cache == nullptr || !media.is_tv || media.episode <= 1 )
+        return list;
+    if ( ( media.imdb == NULL || media.imdb[0] == '\0' ) && media.tmdb <= 0 && media.tvdb <= 0 ) {
+        js_resolve_config resolver;
+        js_resolve_config_init( &resolver );
+        resolver.tmdb_key = config.providers.tmdb_key;
+        resolver.timeout_sec = config.providers.timeout_sec;
+        js_resolve_media( &media, &resolver );
+    }
+    js_media previous = media;
+    previous.episode = media.episode - 1;
+    js_entry entry;
+    js_entry_init( &entry );
+    int hit = js_cache_lookup( cache, &previous, js_now_sec(), &entry );
+    if ( hit == 0 && media.title != NULL && media.title[0] != '\0' ) {
+        js_media weak;
+        js_media_init( &weak );
+        weak.title = js_strdup( media.title );
+        weak.year = media.year;
+        weak.is_tv = true;
+        weak.season = media.season;
+        weak.episode = media.episode - 1;
+        hit = js_cache_lookup( cache, &weak, js_now_sec(), &entry );
+        js_media_free( &weak );
+    }
+    if ( hit != 0 ) {
+        double previousLength = entry.media.duration > 0.0 ? entry.media.duration
+                                                           : ( duration > 0.0 ? duration : 0.0 );
+        if ( previousLength <= 0.0 && entry.segment_count > 0 )
+            previousLength = entry.segments[entry.segment_count - 1].end;
+        double total = duration > 0.0 ? duration : previousLength;
+        if ( previousLength > 0.0 && total > 0.0 ) {
+            for ( size_t i = 0; i < entry.segment_count; ++i ) {
+                const js_segment &source = entry.segments[i];
+                if ( !( source.end > source.start ) )
+                    continue;
+                double startPos = source.start / previousLength;
+                double endPos = source.end / previousLength;
+                if ( ( source.kind == JS_SEG_OUTRO || source.kind == JS_SEG_PREVIEW ) && endPos > 0.97 )
+                    endPos = 1.0;
+                QVariantMap item;
+                item.insert( QStringLiteral( "kind" ),
+                    QString::fromUtf8( js_segment_kind_name( source.kind ) ) );
+                item.insert( QStringLiteral( "startPosition" ), qBound( 0.0, startPos, 1.0 ) );
+                item.insert( QStringLiteral( "endPosition" ), qBound( 0.0, endPos, 1.0 ) );
+                list.append( item );
+            }
+        }
+    }
+    js_entry_free( &entry );
+    return list;
+}
 
 JumpskipModel::JumpskipModel( QObject *parent )
     : QObject( parent ), m_autoSkip( false ), m_generation( 0 )
@@ -281,7 +436,11 @@ void JumpskipModel::load( const QUrl &url, int lengthSeconds )
         js_media media;
         js_media_init( &media );
         QVariantList result;
-        if ( js_identify_path( local.constData(), nullptr, &media ) == 0 ) {
+        QVariantList resultSuggestions;
+        QVariantList resultPending;
+        js_identify_path( local.constData(), nullptr, &media );
+        jsxApplyOverride( media, QString::fromUtf8( local ) );
+        if ( media.title || media.imdb ) {
             media.duration = lengthSeconds > 0 ? lengthSeconds : 0.0;
 
             char *cacheDir = nullptr;
@@ -385,7 +544,6 @@ void JumpskipModel::load( const QUrl &url, int lengthSeconds )
                         free( merged );
                     }
                 }
-                js_cache_close( cache );
             }
             free( cacheDir );
 
@@ -395,18 +553,220 @@ void JumpskipModel::load( const QUrl &url, int lengthSeconds )
                 length = segments[segmentCount - 1].end;
 
             result = normalizedSegments( segments, segmentCount, length );
+            QVariantList suggestionsList;
+            if ( result.isEmpty() )
+                suggestionsList = jsxSuggestions( cache, media, config, length,
+                                                  lengthSeconds > 0 ? lengthSeconds : 0.0 );
             free( segments );
+            resultPending = jsxPendingForUri( QString::fromUtf8( local ), length );
+            resultSuggestions = suggestionsList;
+            if ( cache != nullptr )
+                js_cache_close( cache );
         }
         js_media_free( &media );
         js_config_free( &config );
 
-        QMetaObject::invokeMethod( this, [this, generation, result]() {
+        QMetaObject::invokeMethod( this, [this, generation, result, resultSuggestions, resultPending]() {
             if ( generation != m_generation.loadAcquire() )
                 return;
             m_segments = result;
+            m_suggestions = resultSuggestions;
+            m_pending = resultPending;
             emit segmentsChanged();
+            emit suggestionsChanged();
+            emit pendingChanged();
         }, Qt::QueuedConnection );
     } );
     connect( thread, &QThread::finished, thread, &QObject::deleteLater );
     thread->start();
+}
+
+
+void JumpskipModel::submit( const QUrl &url, int kind, double start, double end,
+                            int lengthSeconds )
+{
+    const QString location = url.isLocalFile() ? url.toLocalFile() : url.toString();
+    QByteArray configName = configPath().toUtf8();
+    QString resultText;
+
+    {
+        QMutexLocker<QMutex> locker( &apiMutex() );
+        js_config config;
+        js_config_init( &config );
+        js_config_load( &config, configName.constData() );
+
+        js_media media;
+        js_media_init( &media );
+        const QByteArray local = location.toUtf8();
+        bool identified = js_identify_path( local.constData(), nullptr, &media ) == 0;
+        jsxApplyOverride( media, location );
+        if ( identified ) {
+            media.duration = lengthSeconds > 0 ? lengthSeconds : 0.0;
+            if ( !media.imdb ) {
+                js_resolve_config resolver;
+                js_resolve_config_init( &resolver );
+                resolver.tmdb_key = config.providers.tmdb_key;
+                resolver.timeout_sec = config.providers.timeout_sec;
+                js_resolve_media( &media, &resolver );
+            }
+            QStringList notes;
+            bool accepted = false;
+            static const char *const order[] = { "introdb", "theintrodb", "skipdb" };
+            for ( const char *name : order ) {
+                if ( !js_provider_supports_submission( name, (js_segment_kind)kind ) ) {
+                    notes << QString::fromLatin1( name ) + ": Segmenttyp nicht unterstützt";
+                    continue;
+                }
+                if ( kind == JS_SEG_POST_CREDITS && strcmp( name, "introdb" ) == 0 && media.is_tv ) {
+                    notes << QStringLiteral( "introdb: Post-Credits nur für Filme" );
+                    continue;
+                }
+                const char *key = strcmp( name, "introdb" ) == 0 ? config.providers.introdb_key
+                                : strcmp( name, "theintrodb" ) == 0 ? config.providers.theintrodb_key
+                                : config.providers.skipdb_key;
+                if ( key == NULL || *key == '\0' ) {
+                    notes << QString::fromLatin1( name ) + ": kein API-Key";
+                    continue;
+                }
+                char *payload = nullptr;
+                if ( js_provider_submission_payload( name, &media, (js_segment_kind)kind,
+                                                     start, end, media.duration, &payload ) != 0 ) {
+                    notes << QString::fromLatin1( name ) + ": Medien-Daten unvollständig";
+                    continue;
+                }
+                free( payload );
+                js_submit_result result;
+                memset( &result, 0, sizeof result );
+                int rc = js_providers_submit( &media, (js_segment_kind)kind, start, end,
+                                              &config.providers, name, &result );
+                notes << QString::fromLatin1( name ) + ": " +
+                         ( result.message[0] ? QString::fromUtf8( result.message )
+                                             : ( rc == 0 ? QStringLiteral( "ok" ) : QStringLiteral( "fehler" ) ) );
+                if ( rc == 0 ) accepted = true;
+            }
+            resultText = notes.join( QStringLiteral( "; " ) );
+
+            QString path = jsxCachePath( "pending.json" );
+            QJsonArray array = jsxReadArray( path );
+            int found = -1;
+            for ( int i = 0; i < array.size(); ++i ) {
+                QJsonObject o = array.at( i ).toObject();
+                if ( o.value( QStringLiteral( "uri" ) ).toString() == location &&
+                     o.value( QStringLiteral( "kind" ) ).toInt() == kind &&
+                     qAbs( o.value( QStringLiteral( "start" ) ).toDouble() - start ) < 0.01 &&
+                     qAbs( o.value( QStringLiteral( "end" ) ).toDouble() - end ) < 0.01 ) {
+                    found = i;
+                    break;
+                }
+            }
+            if ( accepted ) {
+                if ( found >= 0 ) { array.removeAt( found ); jsxWriteArray( path, array ); }
+                qInfo().noquote() << "JumpSkip: Meldung gesendet:" << resultText;
+            } else {
+                QJsonObject obj = found >= 0 ? array.at( found ).toObject() : QJsonObject();
+                if ( found < 0 ) obj.insert( QStringLiteral( "created_at" ), QDateTime::currentSecsSinceEpoch() );
+                obj.insert( QStringLiteral( "uri" ), location );
+                obj.insert( QStringLiteral( "title" ), media.title ? QString::fromUtf8( media.title ) : QString() );
+                obj.insert( QStringLiteral( "imdb" ), media.imdb ? QString::fromUtf8( media.imdb ) : QString() );
+                obj.insert( QStringLiteral( "kind" ), kind );
+                obj.insert( QStringLiteral( "start" ), start );
+                obj.insert( QStringLiteral( "end" ), end );
+                obj.insert( QStringLiteral( "duration" ), lengthSeconds );
+                obj.insert( QStringLiteral( "last_error" ), resultText );
+                if ( found >= 0 ) array.replace( found, obj ); else array.append( obj );
+                jsxWriteArray( path, array );
+                qWarning().noquote() << "JumpSkip: Meldung fehlgeschlagen (lokal gespeichert):" << resultText;
+            }
+        }
+        js_media_free( &media );
+        js_config_free( &config );
+    }
+    double length = lengthSeconds > 0 ? lengthSeconds : 0.0;
+    m_pending = jsxPendingForUri( location, length );
+    emit pendingChanged();
+}
+
+void JumpskipModel::sendPending()
+{
+    QJsonArray array = jsxReadArray( jsxCachePath( "pending.json" ) );
+    for ( int i = 0; i < array.size(); ++i ) {
+        QJsonObject obj = array.at( i ).toObject();
+        submit( QUrl::fromLocalFile( obj.value( QStringLiteral( "uri" ) ).toString() ),
+                obj.value( QStringLiteral( "kind" ) ).toInt(),
+                obj.value( QStringLiteral( "start" ) ).toDouble(),
+                obj.value( QStringLiteral( "end" ) ).toDouble(),
+                obj.value( QStringLiteral( "duration" ) ).toInt() );
+    }
+}
+
+QVariantMap JumpskipModel::mediaInfo( const QUrl &url ) const
+{
+    const QString location = url.isLocalFile() ? url.toLocalFile() : url.toString();
+    QMutexLocker<QMutex> locker( &apiMutex() );
+    js_media media;
+    js_media_init( &media );
+    const QByteArray local = location.toUtf8();
+    if ( !location.isEmpty() )
+        js_identify_path( local.constData(), nullptr, &media );
+    jsxApplyOverride( media, location );
+    QVariantMap map;
+    map.insert( QStringLiteral( "title" ), media.title ? QString::fromUtf8( media.title ) : QString() );
+    map.insert( QStringLiteral( "imdb" ), media.imdb ? QString::fromUtf8( media.imdb ) : QString() );
+    map.insert( QStringLiteral( "year" ), media.year );
+    map.insert( QStringLiteral( "season" ), media.season );
+    map.insert( QStringLiteral( "episode" ), media.episode );
+    js_media_free( &media );
+    return map;
+}
+
+void JumpskipModel::saveMediaOverride( const QUrl &url, const QString &title,
+                                        const QString &imdb, int year, int season,
+                                        int episode )
+{
+    const QString location = url.isLocalFile() ? url.toLocalFile() : url.toString();
+    QMutexLocker<QMutex> locker( &apiMutex() );
+    QJsonObject overrides = jsxReadOverrides();
+    QJsonObject entry;
+    entry.insert( QStringLiteral( "title" ), title );
+    entry.insert( QStringLiteral( "imdb" ), imdb );
+    entry.insert( QStringLiteral( "year" ), year );
+    entry.insert( QStringLiteral( "season" ), season );
+    entry.insert( QStringLiteral( "episode" ), episode );
+    overrides.insert( location, entry );
+    QFile file( jsxCachePath( "media-overrides.json" ) );
+    if ( file.open( QIODevice::WriteOnly | QIODevice::Truncate ) )
+        file.write( QJsonDocument( overrides ).toJson( QJsonDocument::Compact ) );
+}
+
+QVariantMap JumpskipModel::autoCompleteMedia( const QUrl &url )
+{
+    const QString location = url.isLocalFile() ? url.toLocalFile() : url.toString();
+    QVariantMap map = mediaInfo( url );
+    QMutexLocker<QMutex> locker( &apiMutex() );
+    js_config config;
+    js_config_init( &config );
+    QByteArray configName = configPath().toUtf8();
+    js_config_load( &config, configName.constData() );
+    js_media media;
+    js_media_init( &media );
+    const QByteArray local = location.toUtf8();
+    bool ok = !location.isEmpty() && js_identify_path( local.constData(), nullptr, &media ) == 0;
+    jsxApplyOverride( media, location );
+    if ( ok && ( media.imdb == NULL || media.imdb[0] == '\0' ) ) {
+        js_resolve_config resolver;
+        js_resolve_config_init( &resolver );
+        resolver.tmdb_key = config.providers.tmdb_key;
+        resolver.timeout_sec = config.providers.timeout_sec;
+        ok = js_resolve_media( &media, &resolver ) == 0;
+    }
+    map.insert( QStringLiteral( "title" ), media.title ? QString::fromUtf8( media.title ) : QString() );
+    map.insert( QStringLiteral( "imdb" ), media.imdb ? QString::fromUtf8( media.imdb ) : QString() );
+    map.insert( QStringLiteral( "year" ), media.year );
+    map.insert( QStringLiteral( "season" ), media.season );
+    map.insert( QStringLiteral( "episode" ), media.episode );
+    map.insert( QStringLiteral( "message" ), ok ? QStringLiteral( "automatisch ergänzt" )
+                                                : QStringLiteral( "automatische Ergänzung fehlgeschlagen" ) );
+    js_media_free( &media );
+    js_config_free( &config );
+    return map;
 }
