@@ -13,6 +13,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$VLC_DIR/modules/gui/qt/player/jumpskip"
 cp -R "$ROOT/vendor/include" "$ROOT/vendor/src" "$ROOT/vendor/third_party" \
     "$VLC_DIR/modules/gui/qt/player/jumpskip/"
+cp "$ROOT/src/jumpskipmodel.hpp" "$ROOT/src/jumpskipmodel.cpp" \
+    "$VLC_DIR/modules/gui/qt/player/"
 
 for patch in "$ROOT"/patches/*.patch; do
     [ -e "$patch" ] || continue
