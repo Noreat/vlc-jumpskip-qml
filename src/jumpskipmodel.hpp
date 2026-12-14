@@ -28,7 +28,7 @@
 class JumpskipModel : public QObject
 {
     Q_OBJECT
-    QML_ELEMENT
+    QML_NAMED_ELEMENT(Jumpskip)
     QML_SINGLETON
     Q_PROPERTY(QVariantList segments READ segments NOTIFY segmentsChanged)
     Q_PROPERTY(bool autoSkip READ autoSkip WRITE setAutoSkip NOTIFY autoSkipChanged)

@@ -1,0 +1,18 @@
+--- a/modules/gui/qt/maininterface/mainui.cpp
++++ b/modules/gui/qt/maininterface/mainui.cpp
+@@ -25,6 +25,7 @@
+ #include "medialibrary/mlbookmarkmodel.hpp"
+ 
+ #include "player/player_controller.hpp"
++#include "player/jumpskipmodel.hpp"
+ #include "player/player_controlbar_model.hpp"
+ #include "player/control_list_model.hpp"
+ #include "player/control_list_filter.hpp"
+@@ -310,6 +311,7 @@
+         qmlRegisterTypesAndRevisions<ProgramListModel>( uri, versionMajor );
+         assert(MainPlayerController::getInstance());
+         qmlRegisterTypesAndRevisions<PlayerController>(uri, versionMajor);
++        qmlRegisterTypesAndRevisions<JumpskipModel>(uri, versionMajor);
+         qmlRegisterTypesAndRevisions<MainPlayerController>(uri, versionMajor);
+         qmlRegisterTypesAndRevisions<TimedText>(uri, versionMajor);
+         qmlRegisterTypesAndRevisions<PlayerHighResolutionTimeUpdater>( uri, versionMajor );

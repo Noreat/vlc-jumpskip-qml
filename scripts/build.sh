@@ -47,7 +47,7 @@ prepare_and_build() {
     "$ROOT/scripts/apply.sh" "$dir"
 
     echo "configuring ..."
-    ( cd "$dir" && meson setup build --buildtype=release -Dqt=enabled )
+    ( cd "$dir" && meson setup build --buildtype=release -Dqt=enabled -Dlua=disabled )
     echo "building with $JOBS jobs ..."
     ( cd "$dir" && ninja -C build -j "$JOBS" )
     echo "built: $dir/build"
@@ -58,7 +58,8 @@ build_host() {
         if [ "$(id -u)" -eq 0 ]; then
             apt-get update
             apt-get install -y build-essential ninja-build pkg-config git \
-                qt6-base-dev qt6-declarative-dev qt6-tools-dev libcurl4-openssl-dev \
+                qt6-base-dev qt6-declarative-dev qt6-base-private-dev qt6-declarative-private-dev \
+                qt6-tools-dev qt6-shader-baker libcurl4-openssl-dev \
                 flex bison libgcrypt20-dev libavcodec-dev libavformat-dev libavutil-dev \
                 libswscale-dev libpostproc-dev libxcb1-dev libwayland-dev wayland-protocols \
                 libpulse-dev libasound2-dev libarchive-dev libdvdnav-dev libbluray-dev \
@@ -79,7 +80,8 @@ build_docker() {
         bash -euc '
             apt-get update
             apt-get install -y build-essential ninja-build pkg-config git python3-venv \
-                qt6-base-dev qt6-declarative-dev qt6-tools-dev libcurl4-openssl-dev \
+                qt6-base-dev qt6-declarative-dev qt6-base-private-dev qt6-declarative-private-dev \
+                qt6-tools-dev qt6-shader-baker libcurl4-openssl-dev \
                 flex bison libgcrypt20-dev \
                 libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libpostproc-dev \
                 libxcb1-dev libxcb-composite0-dev libxcb-randr0-dev libxcb-render0-dev \
@@ -99,7 +101,7 @@ build_docker() {
             git clone --depth 1 https://github.com/videolan/vlc.git /build/vlc
             /mnt/jumpskip/scripts/apply.sh /build/vlc
             cd /build/vlc
-            meson setup build --buildtype=release -Dqt=enabled
+            meson setup build --buildtype=release -Dqt=enabled -Dlua=disabled
             ninja -C build -j '"$JOBS"'
         '
 }

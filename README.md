@@ -37,6 +37,19 @@ The model was compiled and tested standalone against Qt 6: it loads a cached
 entry, normalizes the positions and emits `segmentsChanged`. A full VLC 4
 build is what `scripts/build.sh` automates (see below).
 
+## Prebuilt package (Debian 13 / trixie, amd64)
+
+The [latest release](https://github.com/Noreat/vlc-jumpskip-qml/releases)
+contains `vlc-jumpskip-qml_4.0.0~git20261214_amd64.deb`, a complete VLC
+4.0.0-dev built with the integration:
+
+```sh
+sudo apt install ./vlc-jumpskip-qml_4.0.0~git20261214_amd64.deb
+```
+
+It bundles VLC, libvlc, the plugins and a `ld.so.conf.d` entry for VLC's
+private libraries, and replaces the distribution's VLC packages.
+
 ## Build
 
 VLC 4 needs **Qt >= 6.8** and **Meson >= 1.10**. The script installs the
@@ -44,6 +57,7 @@ packages when needed and, if the host is too old, builds inside a
 `debian:trixie` container:
 
 ```sh
+./scripts/build-local.sh        # local build, no Docker (installs apt packages)
 ./scripts/build.sh              # auto: host if Qt/meson are new enough
 MODE=docker ./scripts/build.sh  # always in Docker
 MODE=host ./scripts/build.sh    # install packages on the host

@@ -1,0 +1,12 @@
+--- a/modules/gui/qt/meson.build
++++ b/modules/gui/qt/meson.build
+@@ -883,8 +883,7 @@
+     'name' : 'VLC.Widgets',
+     'target' : 'widgets',
+     'outdir' : 'VLC/Widgets',
+-    'sources': files(
+-        qml_widgets_extra_files,
++    'sources': qml_widgets_extra_files + files(
+         'widgets/qml/LabelExt.qml',
+         'widgets/qml/ActionButtonOverlay.qml',
+         'widgets/qml/ActionButtonPrimary.qml',
