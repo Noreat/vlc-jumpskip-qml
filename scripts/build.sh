@@ -79,7 +79,20 @@ build_docker() {
         bash -euc '
             apt-get update
             apt-get install -y build-essential ninja-build pkg-config git python3-venv \
-                qt6-base-dev qt6-declarative-dev qt6-tools-dev libcurl4-openssl-dev
+                qt6-base-dev qt6-declarative-dev qt6-tools-dev libcurl4-openssl-dev \
+                flex bison libgcrypt20-dev \
+                libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libpostproc-dev \
+                libxcb1-dev libxcb-composite0-dev libxcb-randr0-dev libxcb-render0-dev \
+                libxcb-shm0-dev libxcb-xkb-dev libxcb-keysyms1-dev libxcb-damage0-dev \
+                libxcb-xfixes0-dev libx11-xcb-dev \
+                libwayland-dev wayland-protocols \
+                libpulse-dev libasound2-dev libjack-jackd2-dev \
+                libarchive-dev libdvdread-dev libdvdnav-dev libbluray-dev \
+                libpng-dev libjpeg-dev libxml2-dev \
+                libdbus-1-dev libsystemd-dev libudev-dev \
+                libx11-dev libxext-dev libxinerama-dev libxpm-dev \
+                libegl-dev libgles-dev libgl-dev libva-dev libplacebo-dev \
+                libmtp-dev librist-dev
             python3 -m venv /opt/meson
             /opt/meson/bin/pip install -q "meson>=1.10"
             export PATH=/opt/meson/bin:$PATH
