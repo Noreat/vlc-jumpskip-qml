@@ -1,0 +1,23 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch applies to VLC master
+        run: ./scripts/check.sh
+      - name: Lint the standalone overlay
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qt6-declarative-dev-tools
+          if command -v qmllint6 >/dev/null 2>&1; then
+            qmllint6 qml/JumpskipSegments.qml
+          elif command -v qmllint >/dev/null 2>&1; then
+            qmllint qml/JumpskipSegments.qml
+          fi
