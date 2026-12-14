@@ -57,8 +57,12 @@ build_host() {
     if command -v apt-get >/dev/null 2>&1; then
         if [ "$(id -u)" -eq 0 ]; then
             apt-get update
-            apt-get install -y build-essential meson ninja-build pkg-config git \
-                qt6-base-dev qt6-declarative-dev qt6-tools-dev libcurl4-openssl-dev
+            apt-get install -y build-essential ninja-build pkg-config git \
+                qt6-base-dev qt6-declarative-dev qt6-tools-dev libcurl4-openssl-dev \
+                flex bison libgcrypt20-dev libavcodec-dev libavformat-dev libavutil-dev \
+                libswscale-dev libpostproc-dev libxcb1-dev libwayland-dev wayland-protocols \
+                libpulse-dev libasound2-dev libarchive-dev libdvdnav-dev libbluray-dev \
+                libdbus-1-dev libsystemd-dev libx11-dev libegl-dev libgles-dev libgl-dev
         else
             echo "run as root or install: build-essential meson ninja-build pkg-config git qt6-base-dev qt6-declarative-dev qt6-tools-dev libcurl4-openssl-dev" >&2
         fi
