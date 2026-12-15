@@ -20,7 +20,7 @@
      property real _tooltipPosition: (Widgets.PointingToolTipAttached.instance?.pos.x ?? 0.0) / width
  
      property color backgroundColor: theme.bg.primary
-@@ -218,10 +224,401 @@
+@@ -218,10 +224,415 @@
          }
      }
  
@@ -169,7 +169,7 @@
 +        repeat: true
 +        running: control._jumpskipReady && Jumpskip.autoSkip
 +                 && Player.playingState === Player.PLAYING_STATE_PLAYING
-+        property int lastSkipped: -1
++        property string lastSkipped: ""
 +        onTriggered: {
 +            let pos = Player.position
 +            let list = Jumpskip.segments
@@ -177,14 +177,28 @@
 +                let s = list[i]
 +                if (pos >= s.startPosition && pos < s.endPosition
 +                        && Jumpskip.skipTypes.indexOf(s.kind) >= 0) {
-+                    if (lastSkipped !== i) {
-+                        lastSkipped = i
++                    let token = "s" + i
++                    if (lastSkipped !== token) {
++                        lastSkipped = token
 +                        Player.position = s.endPosition
 +                    }
 +                    return
 +                }
 +            }
-+            lastSkipped = -1
++            let pending = Jumpskip.pending
++            for (let j = 0; j < pending.length; ++j) {
++                let p = pending[j]
++                if (pos >= p.startPosition && pos < p.endPosition
++                        && Jumpskip.skipTypes.indexOf(p.kind) >= 0) {
++                    let token = "p" + j
++                    if (lastSkipped !== token) {
++                        lastSkipped = token
++                        Player.position = p.endPosition
++                    }
++                    return
++                }
++            }
++            lastSkipped = ""
 +        }
 +    }
 +
@@ -422,7 +436,7 @@
          //placing the TapHandler directly in the Control doesn't work with 6.2
          TapHandler {
              acceptedButtons: Qt.LeftButton
-@@ -558,6 +955,120 @@
+@@ -558,6 +969,120 @@
                  }
              }
          }
